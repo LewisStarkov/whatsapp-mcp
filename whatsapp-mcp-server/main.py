@@ -1,3 +1,8 @@
+from io import BytesIO
+
+import qrcode
+from mcp.server.fastmcp import Image
+from accounts import accounts, connect, scoped
 from typing import List, Dict, Any, Optional
 from mcp.server.fastmcp import FastMCP
 from whatsapp import (
@@ -19,16 +24,40 @@ from whatsapp import (
 mcp = FastMCP("whatsapp")
 
 @mcp.tool()
-def search_contacts(query: str) -> List[Dict[str, Any]]:
+def whatsapp_login(account: str = "default"):
+    """Connect a personal WhatsApp account by alias. Scan the returned QR in Linked Devices.
+    Call again for a fresh QR if expired. Never forward the image to anyone.
+    """
+    _, state = connect(account, login=True)
+    if state["status"] == "stopped":
+        raise RuntimeError("Bridge stopped before pairing. Check MCP stderr and retry whatsapp_login.")
+    if state["status"] == "scan_qr":
+        png = BytesIO()
+        qrcode.make(state["qr"]).save(png)
+        return Image(data=png.getvalue(), format="png")
+    return {"account": account, "status": state["status"]}
+
+
+@mcp.tool()
+def list_accounts():
+    """List local WhatsApp account aliases and connection states without exposing QR codes."""
+    return accounts()
+
+
+@mcp.tool()
+@scoped
+def search_contacts(query: str, *, account: str = "default") -> List[Dict[str, Any]]:
     """Search WhatsApp contacts by name or phone number.
     
     Args:
+        account: Linked account alias (defaults to default).
         query: Search term to match against contact names or phone numbers
     """
     contacts = whatsapp_search_contacts(query)
     return contacts
 
 @mcp.tool()
+@scoped
 def list_messages(
     after: Optional[str] = None,
     before: Optional[str] = None,
@@ -39,11 +68,11 @@ def list_messages(
     page: int = 0,
     include_context: bool = True,
     context_before: int = 1,
-    context_after: int = 1
-) -> List[Dict[str, Any]]:
+    context_after: int = 1, *, account: str = "default") -> List[Dict[str, Any]]:
     """Get WhatsApp messages matching specified criteria with optional context.
     
     Args:
+        account: Linked account alias (defaults to default).
         after: Optional ISO-8601 formatted string to only return messages after this date
         before: Optional ISO-8601 formatted string to only return messages before this date
         sender_phone_number: Optional phone number to filter messages by sender
@@ -70,16 +99,17 @@ def list_messages(
     return messages
 
 @mcp.tool()
+@scoped
 def list_chats(
     query: Optional[str] = None,
     limit: int = 20,
     page: int = 0,
     include_last_message: bool = True,
-    sort_by: str = "last_active"
-) -> List[Dict[str, Any]]:
+    sort_by: str = "last_active", *, account: str = "default") -> List[Dict[str, Any]]:
     """Get WhatsApp chats matching specified criteria.
     
     Args:
+        account: Linked account alias (defaults to default).
         query: Optional search term to filter chats by name or JID
         limit: Maximum number of chats to return (default 20)
         page: Page number for pagination (default 0)
@@ -96,10 +126,12 @@ def list_chats(
     return chats
 
 @mcp.tool()
-def get_chat(chat_jid: str, include_last_message: bool = True) -> Dict[str, Any]:
+@scoped
+def get_chat(chat_jid: str, include_last_message: bool = True, *, account: str = "default") -> Dict[str, Any]:
     """Get WhatsApp chat metadata by JID.
     
     Args:
+        account: Linked account alias (defaults to default).
         chat_jid: The JID of the chat to retrieve
         include_last_message: Whether to include the last message (default True)
     """
@@ -107,20 +139,24 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> Dict[str, Any]
     return chat
 
 @mcp.tool()
-def get_direct_chat_by_contact(sender_phone_number: str) -> Dict[str, Any]:
+@scoped
+def get_direct_chat_by_contact(sender_phone_number: str, *, account: str = "default") -> Dict[str, Any]:
     """Get WhatsApp chat metadata by sender phone number.
     
     Args:
+        account: Linked account alias (defaults to default).
         sender_phone_number: The phone number to search for
     """
     chat = whatsapp_get_direct_chat_by_contact(sender_phone_number)
     return chat
 
 @mcp.tool()
-def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> List[Dict[str, Any]]:
+@scoped
+def get_contact_chats(jid: str, limit: int = 20, page: int = 0, *, account: str = "default") -> List[Dict[str, Any]]:
     """Get all WhatsApp chats involving the contact.
     
     Args:
+        account: Linked account alias (defaults to default).
         jid: The contact's JID to search for
         limit: Maximum number of chats to return (default 20)
         page: Page number for pagination (default 0)
@@ -129,24 +165,27 @@ def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> List[Dict[str
     return chats
 
 @mcp.tool()
-def get_last_interaction(jid: str) -> str:
+@scoped
+def get_last_interaction(jid: str, *, account: str = "default") -> str:
     """Get most recent WhatsApp message involving the contact.
     
     Args:
+        account: Linked account alias (defaults to default).
         jid: The JID of the contact to search for
     """
     message = whatsapp_get_last_interaction(jid)
     return message
 
 @mcp.tool()
+@scoped
 def get_message_context(
     message_id: str,
     before: int = 5,
-    after: int = 5
-) -> Dict[str, Any]:
+    after: int = 5, *, account: str = "default") -> Dict[str, Any]:
     """Get context around a specific WhatsApp message.
     
     Args:
+        account: Linked account alias (defaults to default).
         message_id: The ID of the message to get context for
         before: Number of messages to include before the target message (default 5)
         after: Number of messages to include after the target message (default 5)
@@ -155,13 +194,14 @@ def get_message_context(
     return context
 
 @mcp.tool()
+@scoped
 def send_message(
     recipient: str,
-    message: str
-) -> Dict[str, Any]:
+    message: str, *, account: str = "default") -> Dict[str, Any]:
     """Send a WhatsApp message to a person or group. For group chats use the JID.
 
     Args:
+        account: Linked account alias (defaults to default).
         recipient: The recipient - either a phone number with country code but no + or other symbols,
                  or a JID (e.g., "123456789@s.whatsapp.net" or a group JID like "123456789@g.us")
         message: The message text to send
@@ -184,10 +224,12 @@ def send_message(
     }
 
 @mcp.tool()
-def send_file(recipient: str, media_path: str) -> Dict[str, Any]:
+@scoped
+def send_file(recipient: str, media_path: str, *, account: str = "default") -> Dict[str, Any]:
     """Send a file such as a picture, raw audio, video or document via WhatsApp to the specified recipient. For group messages use the JID.
     
     Args:
+        account: Linked account alias (defaults to default).
         recipient: The recipient - either a phone number with country code but no + or other symbols,
                  or a JID (e.g., "123456789@s.whatsapp.net" or a group JID like "123456789@g.us")
         media_path: The absolute path to the media file to send (image, video, document)
@@ -204,10 +246,12 @@ def send_file(recipient: str, media_path: str) -> Dict[str, Any]:
     }
 
 @mcp.tool()
-def send_audio_message(recipient: str, media_path: str) -> Dict[str, Any]:
+@scoped
+def send_audio_message(recipient: str, media_path: str, *, account: str = "default") -> Dict[str, Any]:
     """Send any audio file as a WhatsApp audio message to the specified recipient. For group messages use the JID. If it errors due to ffmpeg not being installed, use send_file instead.
     
     Args:
+        account: Linked account alias (defaults to default).
         recipient: The recipient - either a phone number with country code but no + or other symbols,
                  or a JID (e.g., "123456789@s.whatsapp.net" or a group JID like "123456789@g.us")
         media_path: The absolute path to the audio file to send (will be converted to Opus .ogg if it's not a .ogg file)
@@ -222,10 +266,12 @@ def send_audio_message(recipient: str, media_path: str) -> Dict[str, Any]:
     }
 
 @mcp.tool()
-def download_media(message_id: str, chat_jid: str) -> Dict[str, Any]:
+@scoped
+def download_media(message_id: str, chat_jid: str, *, account: str = "default") -> Dict[str, Any]:
     """Download media from a WhatsApp message and get the local file path.
     
     Args:
+        account: Linked account alias (defaults to default).
         message_id: The ID of the message containing the media
         chat_jid: The JID of the chat containing the message
     
